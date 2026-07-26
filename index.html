@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Notes</title>
+<style>
+*{box-sizing:border-box}html,body{height:100%;margin:0}body{background:#f7f7f5;color:#262626;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:15px;display:flex;justify-content:center;align-items:center}
+.app{width:100%;max-width:660px;height:100%;padding:34px 20px 14px;display:flex;flex-direction:column}
+.header{display:flex;justify-content:space-between;align-items:baseline;color:#a3a39e;font-size:12.5px;padding:0 2px 6px;user-select:none}
+#prog{height:2px;margin:0 2px 6px;border-radius:1px;overflow:hidden;visibility:hidden}
+#prog.on{visibility:visible;background:#ecece7}
+#prog>div{width:28%;height:100%;border-radius:1px;background:#b9b9b2;animation:s 1.1s ease-in-out infinite}
+@keyframes s{0%{margin-left:-28%}100%{margin-left:100%}}
+textarea{flex:1;width:100%;border:none;outline:none;resize:none;background:transparent;color:inherit;font:inherit;line-height:1.65;padding:2px;word-break:break-word}
+textarea::placeholder{color:#c4c4be}
+.toolbar{display:flex;align-items:center;gap:8px;border-top:1px solid #e6e6e1;padding-top:10px;margin-top:8px;flex-wrap:wrap}
+.toolbar input[type="password"]{border:1px solid #dcdcd6;border-radius:6px;background:#fff;padding:6px 9px;font:inherit;font-size:13px;color:inherit;outline:none;width:130px}
+.toolbar input:focus{border-color:#b9b9b2}
+.toolbar button{border:1px solid #d0d0ca;border-radius:6px;background:#fff;padding:6px 15px;font:inherit;font-size:13px;color:#3a3a36;cursor:pointer;white-space:nowrap}
+.toolbar button:hover{background:#efefeb}
+.toolbar button:active{background:#e6e6e0}
+.toolbar button:disabled{opacity:.45;cursor:default}
+.spacer{flex:1}
+#stage{font-size:12px;color:#8f8f88;white-space:nowrap}
+#msg{font-size:12px;color:#ababa5;white-space:nowrap}
+#msg.err{color:#c46a6a}
+.sha{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px dashed #e9e9e4;flex-wrap:wrap}
+.sha input{font-size:12px;padding:5px 8px;border:1px solid #dcdcd6;border-radius:6px;background:#fff;outline:none}
+#sha-in{width:170px}
+#sha-out{flex:1;min-width:120px;font-family:Consolas,"Courier New",monospace;font-size:11px;color:#6a6a64;cursor:pointer;background:#f7f7f5}
+.sha button{font-size:12px;padding:5px 10px}
+@media(max-width:560px){.toolbar input[type="password"]{width:96px}#sha-in{width:110px}}
+</style>
+</head>
+<body>
+<div class="app">
+<div class="header"><span>Notes</span><span id="count">0 characters</span></div>
+<div id="prog"><div></div></div>
+<textarea id="t" placeholder="Type something…" autofocus></textarea>
+<div class="toolbar">
+<input type="password" id="k" placeholder="Key" autocomplete="off">
+<button id="go">Go</button>
+<button id="copy" title="Copy to clipboard">Copy</button>
+<span class="spacer"></span>
+<span id="stage"></span>
+<span id="msg"></span>
+</div>
+<div class="sha">
+<input type="text" id="sha-in" placeholder="Text" autocomplete="off">
+<button id="sha-go">SHA‑256</button>
+<input type="text" id="sha-out" readonly placeholder="…" title="Click to copy">
+</div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/lzma-wasm@0.2.120/dist/lzma_wasm.js"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id),t=$('t'),k=$('k'),go=$('go'),copy=$('copy'),cnt=$('count'),msg=$('msg'),stg=$('stage'),prg=$('prog'),si=$('sha-in'),sg=$('sha-go'),so=$('sha-out');
+let tm=null,busy=false;
+function say(txt,err){msg.textContent=txt;msg.className=err?'err':'';clearTimeout(tm);tm=setTimeout(()=>{msg.textContent='';msg.className=''},3400);}
+function setBusy(b){busy=b;go.disabled=b;copy.disabled=b;prg.classList.toggle('on',b);if(!b)stg.textContent='';}
+let lzma=false;
+async function initLzma(){if(lzma)return;await LzmaWasm.initWasm({module_or_path:'https://cdn.jsdelivr.net/npm/lzma-wasm@0.2.120/dist/lzma_wasm_bg.wasm'});lzma=true;}
+const ITER=480000,MAGIC=[0x4B,0x4E];
+function b64e(u){let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s);}
+function b64d(b){const s=atob(b.replace(/\s+/g,'')),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u;}
+async function deriveKey(pw,salt){const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw||'kn-v1·sabit·anahtar'),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:ITER,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);}
+async function seal(txt,pw){stg.textContent='Compressing…';let p=new TextEncoder().encode(txt),raw=p.length,flags=0;if(p.length>48){await initLzma();let c=null;for(let l of[9,6])try{c=LzmaWasm.compress(p,{format:'xz',level:l});break;}catch(_){}if(c&&c.length<p.length){p=c;flags=1;}}stg.textContent='Encrypting…';const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),key=await deriveKey(pw,salt),ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,p));const h=new Uint8Array(40),dv=new DataView(h.buffer);h[0]=MAGIC[0];h[1]=MAGIC[1];h[2]=2;dv.setUint32(3,ITER);h[7]=flags;dv.setUint32(8,raw);h.set(salt,12);h.set(iv,28);const o=new Uint8Array(40+ct.length);o.set(h,0);o.set(ct,40);return b64e(o);}
+async function openV2(d,pw){if(d.length<56)throw'BAD_FORMAT';const dv=new DataView(d.buffer,d.byteOffset,d.byteLength),iter=dv.getUint32(3),flags=d[7],raw=dv.getUint32(8);if(iter<1000||iter>1e7)throw'BAD_FORMAT';if(raw>536870912)throw'BAD_FORMAT';const key=await deriveKey(pw,d.subarray(12,28));stg.textContent='Decrypting…';let plain;try{plain=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:d.subarray(28,40)},key,d.subarray(40)));}catch(_){throw'WRONG_PW';}if(flags&1){await initLzma();try{plain=LzmaWasm.decompress(plain,{expectedSize:raw});}catch(_){throw'CORRUPT';}}return new TextDecoder().decode(plain);}
+async function openV1(d,pw){if(d.length<51)throw'BAD_FORMAT';const dv=new DataView(d.buffer,d.byteOffset,d.byteLength),iter=dv.getUint32(2),flags=d[6];if(iter<1000||iter>1e7)throw'BAD_FORMAT';const key=await deriveKey(pw,d.subarray(7,23));stg.textContent='Decrypting…';let plain;try{plain=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:d.subarray(23,35)},key,d.subarray(35)));}catch(_){throw'WRONG_PW';}if(flags&1){try{const ds=new DecompressionStream('deflate-raw');plain=new Uint8Array(await new Response(new Blob([plain]).stream().pipeThrough(ds)).arrayBuffer());}catch(_){throw'CORRUPT';}}return new TextDecoder().decode(plain);}
+async function open(txt,pw){let d;try{d=b64d(txt);}catch(_){throw'BAD_FORMAT';}if(d[0]!==MAGIC[0]||d[1]!==MAGIC[1])throw'BAD_FORMAT';return d[2]===2?await openV2(d,pw):await openV1(d,pw);}
+function looksEncrypted(s){const r=s.replace(/\s+/g,'');return r.length>=80&&/^[A-Za-z0-9+/=]+$/.test(r);}
+async function run(){if(busy)return;const v=t.value.trim();if(!v){say('Empty');return;}setBusy(true);const before=v.length;try{const enc=looksEncrypted(v),result=enc?await open(v,k.value):await seal(v,k.value);t.value=result;cnt.textContent=before.toLocaleString()+' → '+result.length.toLocaleString()+' characters';say('Ready');}catch(e){const m={WRONG_PW:'Wrong password',BAD_FORMAT:'Invalid format',CORRUPT:'Corrupted data',OOM:'Out of memory'};say(m[e]||'Error',true);}finally{setBusy(false);}}
+async function copyText(str){try{await navigator.clipboard.writeText(str);return true;}catch(_){const el=document.createElement('textarea');el.value=str;el.style.cssText='position:fixed;opacity:0';document.body.appendChild(el);el.select();let ok=false;try{ok=document.execCommand('copy');}catch(__){}document.body.removeChild(el);return ok;}}
+copy.addEventListener('click',async()=>{if(!t.value){say('Empty');return;}say(await copyText(t.value)?'Copied':'Copy failed',!await copyText(t.value));});
+async function sha256(str){const d=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(str));return Array.from(new Uint8Array(d),b=>b.toString(16).padStart(2,'0')).join('');}
+sg.addEventListener('click',async()=>{if(!si.value){say('Empty');return;}so.value=await sha256(si.value);say('Ready');});
+so.addEventListener('click',async()=>{if(!so.value)return;say(await copyText(so.value)?'Copied':'Copy failed');});
+go.addEventListener('click',run);
+t.addEventListener('keydown',e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();run();}});
+k.addEventListener('keydown',e=>{if(e.key==='Enter')run();});
+si.addEventListener('keydown',e=>{if(e.key==='Enter')sg.click();});
+t.addEventListener('input',()=>{cnt.textContent=t.value.length.toLocaleString()+' characters';});
+cnt.textContent='0 characters';
+initLzma().catch(()=>{});
+</script>
+</body>
+</html>
